@@ -18,6 +18,21 @@ class Action(StrEnum):
     NEW_INPUT = "input.created"
     QUEUE = "run.queued"
     COMPLETE = "run.finished"
+    NEW_RETURN = "return.registered"
+    SUBMISSION = "return.usage_submitted"
+    CONCLUSION = "return.concluded"
+    ALLOCATION = "allocation.opened"
+
+
+class Source(StrEnum):
+    LEDGER = "ledger"
+    REGISTER = "register"
+
+
+class Outcome(StrEnum):
+    PENDING = "pending"
+    HELD = "held"
+    RELEASED = "released"
 
 
 WRITERS = frozenset({Role.ADMIN, Role.OPERATOR})

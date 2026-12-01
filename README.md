@@ -10,10 +10,14 @@
 2. 离线租约检查
 3. 连续起号规划
 4. MySQL 试领回执
+5. 归还号段对账
+6. 余号排号放行
 
 ## 核心机制
 
 Python 排序扫描仍有效的闭区间，发现租约交叠即暂缓切换；已入库最大值之后计算可容纳整批试领的最小连续空档。MySQL 临时表以建议 AUTO_INCREMENT 起号载入旧清单，再逐条实领并与规划对照。
+
+归还的手持机号段须核清后才腾出余号：用号清册与旧库登记各自交齐才对账，原批重试不重复入账（号段、来源、批号唯一）。两边用号对不上就保留整段；核对相符后只放行双方都没用过的号。每次对账产出按号段版本化的归还结论，迟到登记造成新差异时写入新版本，后开的排号重新避开整段，已开始的演练按开排时快照的依据跑完。值班员从接口查询每次排号采用的归还结论。
 
 一张申请对应一个条码前缀和同一停写快照。仍有效的租约全段保留，已结清租约仅由旧库清单保留已入库号。切换窗口内业务侧需保持静态租约清单，并在写入上限处停止中央配发。演练在会话私有临时表进行。
 
@@ -57,6 +61,16 @@ API 网关 `http://127.0.0.1:18476`。直接后端端口为 `19476`，数据库�
 6. GET `/api/runs/{id}` 直到状态为 `succeeded`，检查证据。
 7. GET `/api/runs/{id}/export` 下载 JSON。管理员可以从 `/api/audit` 查到创建、排队和完成记录。
 
+归还号段的对账与排号按以下顺序交接：
+
+1. POST `/api/returns` 登记归还号段 `{"handheld":"YL-FOREST-02","first":81238,"last":81244}`，重复登记返回原记录。
+2. POST `/api/returns/{id}/submissions` 分别交付用号清册 `{"source":"ledger","batch_no":"...","numbers":[...]}` 与旧库登记 `{"source":"register","batch_no":"...","numbers":[...]}`。同一 `batch_no` 重试不重复入账；双方交齐后自动对账并写入归还结论版本。
+3. GET `/api/returns/{id}` 查看交付记录与结论历史：`held` 保留整段，`released` 放行双方都没用过的号，`pending` 表示未交齐。
+4. POST `/api/allocations` 开排 `{"label":"演练乙","count":3}`，只从已放行且未被占用的余号取号，余号不足返回 409。
+5. GET `/api/allocations/{id}` 由值班员查询本次排号采用的归还结论（号段、结论版本、结果与取号数）。迟到登记产生新结论版本后，后开的排号自动避开整段，已开始的演练仍按原依据跑完。
+
+演示种子包含一段相符放行（YL-FOREST-02）、一段对不上保留整段（YL-RIDGE-07）、一段登记未交齐（YL-VALLEY-03）和一次已开排的演练样本。
+
 ```json
 {
   "label": "交班验证",
@@ -98,9 +112,9 @@ API 网关 `http://127.0.0.1:18476`。直接后端端口为 `19476`，数据库�
 
 ## 目录与配置
 
-- `backend/src/domain/` 包含业务规格、输入、样本和机制实现。
-- `backend/src/routes/`、`services/`、`repositories/` 对应接口、执行和存取。
-- `backend/src/models.py` 定义用户、批次、任务、运行证据与审计表。
+- `backend/src/domain/` 包含业务规格、输入、样本和机制实现，其中 `returns.py` 为归还对账与余号排号的纯函数。
+- `backend/src/routes/`、`services/`、`repositories/` 对应接口、执行和存取，归还号段与排号分别在 `routes/returns.py`、`routes/allocations.py` 和 `repositories/returns.py`。
+- `backend/src/models.py` 定义用户、批次、任务、运行证据、审计以及归还号段、用号交付、归还结论和排号表。
 - `backend/src/constants.py` 和 OpenAPI 定义角色与运行状态。任务状态依次为 queued、running、succeeded 或 failed。
 - `.env.example` 包含回环端口、数据库驱动、Redis 地址、JWT 与 seed 配置。
 - 开发时可以用 `docker compose up -d --build backend worker` 单独迭代 Python 服务。BI 或其他下游可读取导出的 JSON。
